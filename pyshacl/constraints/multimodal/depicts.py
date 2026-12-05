@@ -38,6 +38,7 @@ class DepictsConstraintComponent(ConstraintComponent):
         if (
             len(descriptions) != 1
             or not isinstance(descriptions[0], Literal)
+            or descriptions[0].language is not None
             or descriptions[0].datatype not in (None, XSD.string)
         ):
             raise ConstraintLoadError(
@@ -100,13 +101,15 @@ class DepictsConstraintComponent(ConstraintComponent):
                     continue
 
                 score = score_image(str(value_node), self.description)
+                if not isinstance(score, float) or not isfinite(score) or not -1 <= score <= 1:
+                    raise ValueError(f"mm:depicts scorer must return a finite float between -1 and 1, got {score!r}.")
 
                 if score >= self.threshold:
                     continue
 
                 message = Literal(
                     f"Placeholder score {score} is below threshold {self.threshold} "
-                    f"for '{self.description}'."
+                    f"for '{self.description}'. Image content was not evaluated."
                 )
                 description, result_node, result_triples = self.make_v_result(
                     target_graph,
