@@ -1,12 +1,12 @@
 from decimal import Decimal
 
 import pytest
-from rdflib import BNode, Graph, Literal, Namespace, namespace
+from rdflib import BNode, Graph, Literal, Namespace, URIRef, namespace
 from rdflib.namespace import RDF
 
 from pyshacl import validate
 from pyshacl.consts import MM, SH
-from pyshacl.constraints.multimodal import depicts
+from pyshacl.constraints.multimodal import depicts, scoring
 from pyshacl.errors import ConstraintLoadError
 
 EX = Namespace("https://example.org/")
@@ -65,17 +65,72 @@ def assert_depicts_results(report, expected_scores):
         assert report.value(result, MM.threshold).value == 0.5
 
 
-def test_depicts_stub_reports_one_image(data_graph, shapes_graph):
+def test_depicts_reports_one_image_below_threshold(data_graph, shapes_graph, monkeypatch):
     image = EX["banana.jpg"]
     data_graph.add((EX.A, EX.image, image))
+    monkeypatch.setattr(depicts, "score_image", lambda iri, description: 0.0)
 
     conforms, report, _ = validate(data_graph, shacl_graph=shapes_graph)
 
     assert conforms is False
     assert_depicts_results(report, {image: 0.0})
     result = report.value(predicate=SH.sourceConstraintComponent, object=MM.DepictsConstraintComponent)
-    assert "Placeholder score" in str(report.value(result, SH.resultMessage))
-    assert "Image content was not evaluated" in str(report.value(result, SH.resultMessage))
+    assert "score 0.0 is below threshold 0.5" in str(report.value(result, SH.resultMessage))
+    assert report.value(result, MM.processingError) is None
+
+
+@pytest.mark.parametrize("score", [0.25, 0.75])
+def test_depicts_reports_load_error_and_scores_readable_image(data_graph, shapes_graph, tmp_path, monkeypatch, score):
+    pillow = pytest.importorskip("PIL.Image")
+    path = tmp_path / "bridge.png"
+    with pillow.new("L", (2, 3), 70) as image:
+        image.save(path)
+    readable = URIRef(path.as_uri())
+    missing = URIRef((tmp_path / "missing.png").as_uri())
+    data_graph.add((EX.A, EX.image, readable))
+    data_graph.add((EX.A, EX.image, missing))
+    descriptions = []
+
+    def clip_similarity(image, description):
+        assert image.mode == "RGB"
+        assert image.getpixel((0, 0)) == (70, 70, 70)
+        descriptions.append(description)
+        return score
+
+    monkeypatch.setattr(scoring, "clip_similarity", clip_similarity)
+
+    conforms, report, _ = validate(data_graph, shacl_graph=shapes_graph)
+
+    assert conforms is False
+    assert descriptions == [DESCRIPTION]
+    results = {
+        report.value(result, SH.value): result
+        for result in report.subjects(SH.sourceConstraintComponent, MM.DepictsConstraintComponent)
+    }
+    assert results.keys() == ({missing, readable} if score < 0.5 else {missing})
+    load_error = results[missing]
+    assert report.value(load_error, SH.focusNode) == EX.A
+    assert report.value(load_error, SH.resultPath) == EX.image
+    assert report.value(load_error, SH.sourceShape) == EX.BridgeImageShape
+    assert report.value(load_error, SH.resultSeverity) == SH.Violation
+    assert report.value(load_error, MM.processingError) == Literal(True)
+    assert report.value(load_error, MM.score) is None
+    assert "Image could not be evaluated" in str(report.value(load_error, SH.resultMessage))
+    if score < 0.5:
+        assert report.value(results[readable], MM.score) == Literal(score)
+        assert report.value(results[readable], MM.processingError) is None
+
+
+def test_depicts_propagates_model_failure(data_graph, shapes_graph, monkeypatch):
+    data_graph.add((EX.A, EX.image, EX["bridge.jpg"]))
+
+    def fail_scoring(iri, description):
+        raise RuntimeError("CLIP failed")
+
+    monkeypatch.setattr(depicts, "score_image", fail_scoring)
+
+    with pytest.raises(RuntimeError, match="CLIP failed"):
+        validate(data_graph, shacl_graph=shapes_graph)
 
 
 @pytest.mark.parametrize("scores", [(0.5,), (1.0,), (-1.0, 0.25), (0.75, 0.25)])

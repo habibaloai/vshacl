@@ -7,16 +7,14 @@ from rdflib.namespace import XSD
 from pyshacl.consts import (
     MM_DepictsConstraintComponent,
     MM_depicts,
+    MM_processingError,
     MM_score,
     MM_threshold,
 )
 from pyshacl.constraints.constraint_component import ConstraintComponent
+from pyshacl.constraints.multimodal.image_loader import ImageLoadError
+from pyshacl.constraints.multimodal.scoring import score_image
 from pyshacl.errors import ConstraintLoadError
-
-
-def score_image(image_iri: str, expected_description: str) -> float:
-    """Temporary stub: does not retrieve or inspect images."""
-    return 0.0
 
 
 class DepictsConstraintComponent(ConstraintComponent):
@@ -100,25 +98,32 @@ class DepictsConstraintComponent(ConstraintComponent):
                 if not isinstance(value_node, URIRef):
                     continue
 
-                score = score_image(str(value_node), self.description)
-                if not isinstance(score, float) or not isfinite(score) or not -1 <= score <= 1:
-                    raise ValueError(f"mm:depicts scorer must return a finite float between -1 and 1, got {score!r}.")
+                try:
+                    score = score_image(str(value_node), self.description)
+                except ImageLoadError as error:
+                    message = Literal(f"Image could not be evaluated. {error}")
+                    details = [(MM_processingError, Literal(True))]
+                else:
+                    if not isinstance(score, float) or not isfinite(score) or not -1 <= score <= 1:
+                        raise ValueError(
+                            f"mm:depicts scorer must return a finite float between -1 and 1, got {score!r}."
+                        )
 
-                if score >= self.threshold:
-                    continue
+                    if score >= self.threshold:
+                        continue
 
-                message = Literal(
-                    f"Placeholder score {score} is below threshold {self.threshold} "
-                    f"for '{self.description}'. Image content was not evaluated."
-                )
+                    message = Literal(
+                        f"CLIP score {score} is below threshold {self.threshold} for {self.description!r}."
+                    )
+                    details = [(MM_score, Literal(score)), (MM_threshold, Literal(self.threshold))]
+
                 description, result_node, result_triples = self.make_v_result(
                     target_graph,
                     focus_node,
                     value_node=value_node,
                     extra_messages=[message],
                 )
-                result_triples.append((result_node, MM_score, Literal(score)))
-                result_triples.append((result_node, MM_threshold, Literal(self.threshold)))
+                result_triples.extend((result_node, predicate, value) for predicate, value in details)
                 reports.append((description, result_node, result_triples))
 
         return len(reports) == 0, reports
