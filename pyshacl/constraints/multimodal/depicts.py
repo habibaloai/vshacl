@@ -6,8 +6,10 @@ from rdflib.namespace import XSD
 
 from pyshacl.consts import (
     MM_DepictsConstraintComponent,
+    MM_PhotoOf,
     MM_depicts,
     MM_processingError,
+    MM_promptTemplate,
     MM_score,
     MM_threshold,
 )
@@ -45,6 +47,23 @@ class DepictsConstraintComponent(ConstraintComponent):
             )
 
         self.description = str(descriptions[0])
+        self.prompt = self.description
+
+        templates = list(self.shape.objects(MM_promptTemplate))
+        if templates:
+            if templates != [MM_PhotoOf]:
+                raise ConstraintLoadError(
+                    "mm:promptTemplate requires a single mm:PhotoOf IRI.",
+                    str(MM_promptTemplate),
+                )
+            label = self.description.strip()
+            if not label:
+                raise ConstraintLoadError(
+                    "mm:depicts requires a non-blank label with mm:promptTemplate mm:PhotoOf.",
+                    str(MM_depicts),
+                )
+            article = "an" if label[0].lower() in "aeiou" else "a"
+            self.prompt = f"a photo of {article} {label}."
 
         # Read and validate the threshold.
         thresholds = list(self.shape.objects(MM_threshold))
@@ -99,7 +118,7 @@ class DepictsConstraintComponent(ConstraintComponent):
                     continue
 
                 try:
-                    score = score_image(str(value_node), self.description)
+                    score = score_image(str(value_node), self.prompt)
                 except ImageLoadError as error:
                     message = Literal(f"Image could not be evaluated. {error}")
                     details = [(MM_processingError, Literal(True))]
@@ -112,9 +131,10 @@ class DepictsConstraintComponent(ConstraintComponent):
                     if score >= self.threshold:
                         continue
 
-                    message = Literal(
-                        f"CLIP score {score} is below threshold {self.threshold} for {self.description!r}."
-                    )
+                    message_text = f"CLIP score {score} is below threshold {self.threshold} for {self.description!r}."
+                    if self.prompt != self.description:
+                        message_text += f" Scored prompt: {self.prompt!r}."
+                    message = Literal(message_text)
                     details = [(MM_score, Literal(score)), (MM_threshold, Literal(self.threshold))]
 
                 description, result_node, result_triples = self.make_v_result(

@@ -79,6 +79,41 @@ def test_depicts_reports_one_image_below_threshold(data_graph, shapes_graph, mon
     assert report.value(result, MM.processingError) is None
 
 
+@pytest.mark.parametrize(
+    ("label", "prompt"),
+    [("bridge", "a photo of a bridge."), ("  accordion  ", "a photo of an accordion.")],
+)
+def test_depicts_photo_template_scores_the_rendered_label(data_graph, shapes_graph, monkeypatch, label, prompt):
+    image = EX["bridge.jpg"]
+    data_graph.add((EX.A, EX.image, image))
+    shapes_graph.set((EX.BridgeImageShape, MM.depicts, Literal(label)))
+    shapes_graph.add((EX.BridgeImageShape, MM.promptTemplate, MM.PhotoOf))
+
+    def score_image(iri, rendered_prompt):
+        assert iri == str(image)
+        assert rendered_prompt == prompt
+        return 0.25
+
+    monkeypatch.setattr(depicts, "score_image", score_image)
+    conforms, report, _ = validate(data_graph, shacl_graph=shapes_graph)
+
+    assert conforms is False
+    assert_depicts_results(report, {image: 0.25})
+    result = report.value(predicate=SH.sourceConstraintComponent, object=MM.DepictsConstraintComponent)
+    message = str(report.value(result, SH.resultMessage))
+    assert f"for {label!r}" in message
+    assert f"Scored prompt: {prompt!r}" in message
+
+
+def test_depicts_photo_template_requires_a_non_blank_label(data_graph, shapes_graph, forbid_scoring):
+    data_graph.add((EX.A, EX.image, EX["bridge.jpg"]))
+    shapes_graph.set((EX.BridgeImageShape, MM.depicts, Literal("  ")))
+    shapes_graph.add((EX.BridgeImageShape, MM.promptTemplate, MM.PhotoOf))
+
+    with pytest.raises(ConstraintLoadError, match="non-blank label"):
+        validate(data_graph, shacl_graph=shapes_graph)
+
+
 @pytest.mark.parametrize("score", [0.25, 0.75])
 def test_depicts_reports_load_error_and_scores_readable_image(data_graph, shapes_graph, tmp_path, monkeypatch, score):
     pillow = pytest.importorskip("PIL.Image")
@@ -204,6 +239,8 @@ def test_threshold_alone_does_not_activate_depicts(data_graph, shapes_graph, for
         (MM.threshold, (Literal(float("inf")),)),
         (MM.threshold, (Literal(-1.01),)),
         (MM.threshold, (Literal(1.01),)),
+        (MM.promptTemplate, (Literal("PhotoOf"),)),
+        (MM.promptTemplate, (MM.PhotoOf, MM.UnknownTemplate)),
     ],
 )
 def test_depicts_rejects_invalid_parameters(data_graph, shapes_graph, forbid_scoring, parameter, values):

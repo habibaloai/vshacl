@@ -283,6 +283,31 @@ PySHACL v0.27.0 and above has two powerful new features:
     a highly-targeted mode, it feeds those focus nodes directly into those given Shapes for validation.
   - In this mode, the selected SHACL Shape does not need to specify any focus-targeting mechanisms of its own.
 
+## V-SHACL image prompts
+
+The `mm:depicts` property constraint sends the expected description to CLIP
+as written by default. To wrap a bare English class label in a photo prompt,
+set `mm:promptTemplate mm:PhotoOf` on the same property shape.
+
+```turtle
+@prefix ex: <https://example.org/> .
+@prefix mm: <https://example.org/vshacl#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+ex:BridgeImageShape a sh:PropertyShape ;
+    sh:targetSubjectsOf ex:image ;
+    sh:path ex:image ;
+    sh:nodeKind sh:IRI ;
+    mm:depicts "bridge" ;
+    mm:promptTemplate mm:PhotoOf ;
+    mm:threshold 0.26 .
+```
+
+In this example CLIP receives `a photo of a bridge.`. The renderer chooses
+`a` or `an` from the label's first letter. Omit the option for full descriptions
+and for labels that need custom wording. The cutoff above is illustrative.
+Calibrate the cutoff for the prompt and dataset in use.
+
 ## SPARQL Remote Graph Mode
 
 _**PySHACL now has a built-in SPARQL Remote Graph Mode, which allows you to validate a data graph that is stored on a remote server.**_

@@ -15,6 +15,8 @@ MM_PFX = "https://example.org/vshacl#"  #store shared beginning as a python stri
 MM = Namespace(MM_PFX)  #helper for constructing identifiers
 
 MM_threshold = MM.threshold
+MM_promptTemplate = MM.promptTemplate
+MM_PhotoOf = MM.PhotoOf
 MM_score = MM.score
 MM_processingError = MM.processingError
 
